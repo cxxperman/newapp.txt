@@ -1,17 +1,14 @@
 // newapp.txt. MainWindow.cs — окно: шапка со значком и названием, один стеклянный блок, строка состояния.
 // Всё собрано из общих элементов (Ui.cs) и токенов (Tokens.cs): своих цветов, радиусов и длительностей здесь нет.
 using System;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace DevTxt.NewApp
 {
-    class MainWindow : Window
+    partial class MainWindow : Window
     {
         const double W = 880, H = 560;
         // Значок-заготовка. Нарисуйте свой: строки из «.» (пусто), «#» (тело) и «E» (глаз) — см. README, «Значок».
@@ -21,9 +18,8 @@ namespace DevTxt.NewApp
         readonly Switch onTop;
         readonly Status status = new Status();
         readonly Btn coreBtn = new Btn();
-
-        [DllImport("dwmapi.dll")]
-        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+        Border block;          // стеклянный блок с настройкой и связью
+        bool? fakeOnline;      // запись (--record): выдуманная связь с core.txt вместо настоящей
 
         public MainWindow(bool demo)
         {
@@ -46,7 +42,7 @@ namespace DevTxt.NewApp
             Render();
 
             // Настройку могут поменять и здесь, и из core.txt — окно в любом случае показывает то, что есть
-            Prefs.Changed += delegate { onTop.Value = Prefs.OnTop; Topmost = Prefs.OnTop; };
+            Prefs.Changed += delegate { onTop.Value = Prefs.OnTop; Topmost = Prefs.OnTop && !demo; };
             AppHub.StatusChanged += Render;
 
         }
@@ -86,32 +82,25 @@ namespace DevTxt.NewApp
             status.Root.Margin = new Thickness(0, 0, 16, 0);
             link.Children.Add(status.Root);
 
-            var block = Ui.Block(new StackPanel { Children = { setting, line, link } }, true);
+            block = Ui.Block(new StackPanel { Children = { setting, line, link } }, true);
             block.Margin = new Thickness(32, 0, 32, 0);
             block.VerticalAlignment = VerticalAlignment.Top;
             shell.Body.Children.Add(block);
             return shell.Root;
         }
 
-        FrameworkElement WindowButton(string glyph, string tip, bool danger, Action click)
-        {
-            var t = new TextBlock { Text = glyph, FontFamily = Ui.IconFont, FontSize = 10, Foreground = Ui.Label2, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            var b = new Border { Width = 36, Height = 26, CornerRadius = new CornerRadius(Tokens.Radius.Tip), Background = Brushes.Transparent, Child = t, ToolTip = tip };
-            b.MouseEnter += delegate { b.Background = danger ? Ui.Solid(Tokens.Palette.Red) : Ui.Fill2; t.Foreground = Ui.Label; };
-            b.MouseLeave += delegate { b.Background = Brushes.Transparent; t.Foreground = Ui.Label2; };
-            b.MouseLeftButtonUp += delegate { click(); };
-            return b;
-        }
-
         // Приводит строку связи в соответствие с тем, что есть
         void Render()
         {
-            bool online = demo || AppHub.Online;
+            // В --demo и в записи всё выдуманное: связь — по сцене (fakeOnline), core.txt будто бы стоит,
+            // и снимок с гифками не зависят от того, что есть на этой машине
+            bool online = fakeOnline.HasValue ? fakeOnline.Value : demo || AppHub.Online;
+            bool installed = demo || CoreApp.Installed;
             if (online) status.Set("Связь с core.txt есть", Status.Kind.Ok);
-            else if (CoreApp.Installed) status.Set("core.txt не запущен — всё работает и без него", Status.Kind.None);
+            else if (installed) status.Set("core.txt не запущен — всё работает и без него", Status.Kind.None);
             else status.Set(CoreApp.Pitch, Status.Kind.None);
             // Дорога к core.txt: открыть, а если его нет — скачать (правило dev.txt: она есть в каждом приложении)
-            coreBtn.Set(CoreApp.Label(online), online || CoreApp.Installed ? (Color?)null : Tokens.Palette.Brand, true, delegate { if (!demo) CoreApp.Go(AppHub.Online, AppHub.ShowCore); });
+            coreBtn.Set(CoreApp.Label(online || installed), online || installed ? (Color?)null : Tokens.Palette.Brand, true, delegate { if (!demo) CoreApp.Go(AppHub.Online, AppHub.ShowCore); });
         }
 
         public void ShowWindow()
@@ -131,6 +120,28 @@ namespace DevTxt.NewApp
             root.UpdateLayout();
             var bmp = new RenderTargetBitmap((int)(W * 1.5), (int)(H * 1.5), 144, 144, PixelFormats.Pbgra32);
             bmp.Render(root);
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(bmp));
+            using (var f = System.IO.File.Create(file)) enc.Save(f);
+        }
+
+        // Значок приложения (Sprite) в PNG 256×256 с прозрачным фоном — так же, как он нарисован в шапке окна (Ui.Sprite).
+        // Клетка — целое число точек, и значок стоит по целым точкам: края пикселей остаются чёткими.
+        public static void SaveIcon(string file)
+        {
+            const int size = 256;
+            int cols = Sprite[0].Length, rows = Sprite.Length, cell = size / Math.Max(cols, rows);
+            var mark = Ui.Sprite(Sprite, cell * Math.Max(cols, rows));
+            mark.Width = cell * cols; mark.Height = cell * rows;
+            var canvas = new Canvas { Width = size, Height = size, Background = Brushes.Transparent };
+            Canvas.SetLeft(mark, (size - cell * cols) / 2);
+            Canvas.SetTop(mark, (size - cell * rows) / 2);
+            canvas.Children.Add(mark);
+            canvas.Measure(new Size(size, size));
+            canvas.Arrange(new Rect(0, 0, size, size));
+            canvas.UpdateLayout();
+            var bmp = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
+            bmp.Render(canvas);
             var enc = new PngBitmapEncoder();
             enc.Frames.Add(BitmapFrame.Create(bmp));
             using (var f = System.IO.File.Create(file)) enc.Save(f);

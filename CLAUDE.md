@@ -13,7 +13,7 @@ This is an app of the dev.txt™ ecosystem (Windows, C#/WPF), made from the newa
 
 ## Shared files: copied, never edited
 
-`src/Tokens.cs`, `src/Ui.cs` and `src/HubLink.cs` are copies from kit.txt. Do not edit them here, not even to silence a warning. If one needs a change, say so: it is made in kit.txt and brought back with `tools/sync.ps1 <path to kit.txt>`.
+Five files are copies from kit.txt: `src/Tokens.cs`, `src/Ui.cs`, `src/HubLink.cs`, `src/Family.cs` and `src/CoreApp.cs`. Do not edit them here, not even to silence a warning. If one needs a change, say so: it is made in kit.txt and brought back with `tools/sync.ps1 <path to kit.txt>`.
 
 ## Language level: C# 5
 
@@ -45,6 +45,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 - Zero compiler errors is not enough: look at the picture. Compare it with core.txt's `docs/screenshot.png`: same backdrop, glass, type and spacing.
 - New behaviour gets a check in `SelfTest.Run()`.
+- README gifs are scenes in `src/Recorder.cs`, recorded with `--record <folder> --scene <name>`. After any change to how the window looks, rebuild `docs/` with `tools/gifs.ps1 <path to kit.txt>` and look at the gifs frame by frame.
 - Hub behaviour is tested against the reference hub on a spare port: `node <kit.txt>/hub/hub.js <port>`, then the app with `NEWAPP_HUB_PORT=<port>`, `NEWAPP_DATA=<temp folder>` and `--headless`. Never test against port 42080: that is the user's real core.txt.
 - The build copies sources to a short temp folder because `csc.exe` fails on long paths. Keep it that way.
 

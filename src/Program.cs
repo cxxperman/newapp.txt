@@ -4,6 +4,12 @@
 //   --shot файл.png     нарисовать окно в файл и выйти (обычно вместе с --demo)
 //   --selftest          проверить настройки, их описание для хаба и работу без хаба; код выхода 0 — всё в порядке
 //   --headless          запуститься без окна: только связь с хабом (для проверок протокола)
+//   --record папка      записать короткую сцену (4–6 с) в кадры PNG 0001.png, 0002.png… (25 в секунду) для гифки и выйти;
+//                       сам включает --demo, на экран ничего не выходит: окно записи — за краем экрана, без фокуса.
+//                       Прежние кадры вида 0001.png в папке удаляются. --scene hero|hub (по умолчанию hero):
+//                       hero — щелчок по переключателю и наведение на кнопку core.txt; hub — связь с core.txt
+//                       появляется, и настройка меняется из core.txt. Незнакомая сцена — код выхода 2. Сцены — в Recorder.cs
+//   --icon файл.png     нарисовать значок приложения (Sprite) в PNG 256×256 с прозрачным фоном и выйти
 // Для проверок же: NEWAPP_HUB_PORT — хаб на другом порту, NEWAPP_DATA — другая папка для настроек.
 using System;
 using System.Collections.Generic;
@@ -28,9 +34,11 @@ namespace DevTxt.NewApp
         static int Main(string[] args)
         {
             bool demo = Array.IndexOf(args, "--demo") >= 0, headless = Array.IndexOf(args, "--headless") >= 0;
-            string shot = null;
-            for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--shot") shot = args[i + 1];
+            string shot = Arg(args, "--shot"), record = Arg(args, "--record"), icon = Arg(args, "--icon");
             if (Array.IndexOf(args, "--selftest") >= 0) return SelfTest.Run();
+            if (icon != null) { MainWindow.SaveIcon(icon); return 0; }
+            // Запись сцены (Recorder.cs) — только выдуманное, как --demo и --shot
+            if (record != null) demo = true;
 
             bool created = true;
             Mutex mutex = null;
@@ -44,6 +52,7 @@ namespace DevTxt.NewApp
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             if (demo) Prefs.Persist = false; else Prefs.Load();
+            if (record != null) return Recorder.Run(app, record, Arg(args, "--scene"));
             var w = new MainWindow(demo);
             if (shot != null) { w.Shot(shot); return 0; }
 
@@ -59,6 +68,13 @@ namespace DevTxt.NewApp
             app.Run();
             GC.KeepAlive(mutex);
             return 0;
+        }
+
+        // Значение ключа: «--shot файл» → «файл»; ключа нет — null
+        static string Arg(string[] args, string key)
+        {
+            for (int i = 0; i + 1 < args.Length; i++) if (args[i] == key) return args[i + 1];
+            return null;
         }
     }
 
@@ -119,6 +135,7 @@ namespace DevTxt.NewApp
         static void Check(bool ok, string what) { if (!ok) { failed++; Console.Error.WriteLine("FAIL  " + what); } }
 
         static bool Throws(Action a) { try { a(); return false; } catch { return true; } }
+        static bool Near(double a, double b) { return Math.Abs(a - b) < 0.001; }
 
         static Dictionary<string, object> FirstItem(Dictionary<string, object> settings)
         {
@@ -187,6 +204,28 @@ namespace DevTxt.NewApp
             var link = new HubLink(Program.Id, Program.Name, Program.VersionText, 9);
             Check(!Throws(delegate { link.Start(); link.State(AppHub.Topic, AppHub.Settings()); link.Command("core", "show", null); Thread.Sleep(300); link.Stop(); }), "no hub — nothing throws");
             Check(!link.Online, "no hub — the app is simply offline");
+
+            // --record: сцена по имени, без имени — hero, незнакомая — нет; путь курсора идёт от точки к точке
+            Check(Recorder.SceneName(null) == "hero" && Recorder.SceneName("hero") == "hero" && Recorder.SceneName("hub") == "hub" && Recorder.SceneName("dock") == null, "record scene names");
+            Point rp = Recorder.Track(50, 0, 0, 0, 100, 10, 20), rs = Recorder.Track(-5, 0, 0, 0, 100, 10, 20), re = Recorder.Track(500, 0, 0, 0, 100, 10, 20);
+            Check(Near(rp.X, 5) && Near(rp.Y, 10) && Near(rs.X, 0) && Near(rs.Y, 0) && Near(re.X, 10) && Near(re.Y, 20), "record cursor track");
+            // Каждая сцена строится без окна на экране и без хаба и доигрывается до конца: настройка в итоге включена
+            // (в hero — щелчком, в hub — командой settings.set). Диск не трогается: Persist выключен.
+            foreach (string name in Recorder.Scenes)
+            {
+                string scene = name;
+                Check(!Throws(delegate
+                {
+                    RecScene sc = Recorder.Build(scene);
+                    Check(sc.Root != null && sc.W > 0 && sc.H > 0 && sc.Ms > 0 && !Prefs.OnTop, "record " + scene + ": the scene is built, the setting starts off");
+                    sc.Root.Measure(new Size(sc.W, sc.H));
+                    sc.Root.Arrange(new Rect(0, 0, sc.W, sc.H));
+                    sc.Root.UpdateLayout();
+                    for (long t = 0; t <= sc.Ms; t += Recorder.FrameMs) sc.Run(t);
+                    Check(Prefs.OnTop, "record " + scene + ": the setting ends on");
+                }), "record " + scene + " plays without a window and a hub");
+            }
+            Check(!AppHub.Online, "recording does not connect to the hub");
 
             Console.WriteLine(failed == 0 ? "all passed" : failed + " failed");
             return failed == 0 ? 0 : 1;
